@@ -61,7 +61,7 @@ public enum AgentCLI: String, CaseIterable, Sendable {
         switch self {
         case .codex: return "Your ChatGPT plan through the Codex CLI. No API key."
         case .claude: return "Your Claude plan through your own Claude Code. No API key. Personal use."
-        case .antigravity: return "Freefall cannot use Antigravity yet. A Gemini API key works today."
+        case .antigravity: return "Jarvis cannot use Antigravity yet. A Gemini API key works today."
         }
     }
 

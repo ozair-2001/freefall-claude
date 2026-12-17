@@ -63,10 +63,10 @@ public struct BuddyView: View {
 
     var glow: (Color, CGFloat, CGFloat) {
         switch state {
-        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
-        case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
+        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.55), 7, 0)
+        case .error: return (Theme.Palette.cutaway.opacity(0.55), 7, 0)
+        case .working: return (JarvisCore.cyan.opacity(0.85), 11, 0)
+        default: return (JarvisCore.cyan.opacity(0.6), 7, 0)
         }
     }
 
@@ -75,13 +75,13 @@ public struct BuddyView: View {
         ZStack {
             if state == .listening {
                 let lv = micLevel
-                Circle().stroke(Theme.Palette.canopy, lineWidth: 1.6)
+                Circle().stroke(JarvisCore.cyan, lineWidth: 1.6)
                     .frame(width: 22, height: 22)
                     .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
                     .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
                     .position(x: 16, y: 16)
                 if !reduce {
-                    Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
+                    Circle().stroke(JarvisCore.cyan, lineWidth: 1.2)
                         .frame(width: 22, height: 22)
                         .scaleEffect(1.3 + lv * 1.3)
                         .opacity(0.22)
@@ -95,18 +95,8 @@ public struct BuddyView: View {
                     .opacity(0.5 * (1 - b / 0.6))
                     .position(x: 16, y: 16)
             }
-            // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
-            if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
-            }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
-            if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
-            }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+            // Jarvis: a HUD arc-reactor core with a pointer tip at (3, 3).
+            JarvisCore(state: state, time: time)
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)
@@ -173,7 +163,7 @@ public struct LabelPill: View {
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Freefall, \(text)")
+        .accessibilityLabel("Jarvis, \(text)")
     }
 
     @ViewBuilder var labelText: some View {
@@ -241,7 +231,7 @@ public struct ConfirmPill: View {
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Freefall wants to \(summary.lowercased()) in \(secs) seconds")
+        .accessibilityLabel("Jarvis wants to \(summary.lowercased()) in \(secs) seconds")
         .accessibilityAction(named: "Cancel", onCancel)
         .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
     }
@@ -316,5 +306,88 @@ public struct SpeechBubble: View {
         .opacity(bubble.opacity(at: time))
         .offset(y: -4 * (1 - bubble.opacity(at: time)))
         .accessibilityHidden(true)
+    }
+}
+
+
+/// The Jarvis look: a pointer tip at the hotspot (3, 3) feeding a small
+/// arc-reactor core centred at (16, 16) in the 28 pt box, with segmented HUD
+/// rings that turn while it works. Cyan normally; amber while it waits, red on
+/// an error, green when done.
+public struct JarvisCore: View {
+    let state: BuddyState
+    var time: Double = 0
+
+    public init(state: BuddyState, time: Double = 0) {
+        self.state = state
+        self.time = time
+    }
+
+    public static let cyan = Color(red: 0.16, green: 0.85, blue: 1.0)
+    public static let deep = Color(red: 0.02, green: 0.42, blue: 0.75)
+
+    var tint: Color {
+        switch state {
+        case .waiting, .paused: return Theme.Palette.hold
+        case .error: return Theme.Palette.cutaway
+        case .done: return Theme.Palette.landed
+        default: return Self.cyan
+        }
+    }
+
+    var spin: Double {
+        if Theme.Motion.reduce { return 0 }
+        switch state {
+        case .working: return time * 220
+        case .thinking: return time * 140
+        case .listening: return time * 90
+        default: return time * 30
+        }
+    }
+
+    public var body: some View {
+        let c = CGPoint(x: 16, y: 16)
+        ZStack {
+            // Pointer: a slim chevron from the hotspot into the core.
+            Path { p in
+                p.move(to: CGPoint(x: 3, y: 3))
+                p.addLine(to: CGPoint(x: 12.2, y: 7.6))
+                p.addLine(to: CGPoint(x: 9.6, y: 9.6))
+                p.addLine(to: CGPoint(x: 7.6, y: 12.2))
+                p.closeSubpath()
+            }
+            .fill(LinearGradient(colors: [.white, tint], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(
+                Path { p in
+                    p.move(to: CGPoint(x: 3, y: 3))
+                    p.addLine(to: CGPoint(x: 12.2, y: 7.6))
+                    p.addLine(to: CGPoint(x: 9.6, y: 9.6))
+                    p.addLine(to: CGPoint(x: 7.6, y: 12.2))
+                    p.closeSubpath()
+                }.stroke(Self.deep.opacity(0.9), lineWidth: 0.6)
+            )
+            // Dark glass disc behind the rings so they read on any background.
+            Circle().fill(RadialGradient(colors: [Self.deep.opacity(0.85), Color.black.opacity(0.75)],
+                                         center: .center, startRadius: 1, endRadius: 10))
+                .frame(width: 20, height: 20).position(c)
+            // Outer segmented ring, turning.
+            Circle().trim(from: 0, to: 0.92)
+                .stroke(tint, style: StrokeStyle(lineWidth: 1.4, lineCap: .round, dash: [3.2, 1.6]))
+                .frame(width: 19, height: 19)
+                .rotationEffect(.degrees(spin)).position(c)
+            // Inner ring, counter-turning, with three gaps.
+            Circle()
+                .stroke(tint.opacity(0.85), style: StrokeStyle(lineWidth: 1.1, dash: [6.5, 2.2]))
+                .frame(width: 12.5, height: 12.5)
+                .rotationEffect(.degrees(-spin * 1.4)).position(c)
+            // Core: a bright white-cyan centre.
+            Circle().fill(RadialGradient(colors: [.white, tint, tint.opacity(0.2)],
+                                         center: .center, startRadius: 0.5, endRadius: 4.2))
+                .frame(width: 8, height: 8).position(c)
+            if Theme.Accessibility.increaseContrast {
+                Circle().stroke(Theme.Palette.ink.opacity(0.7), lineWidth: 1.6).frame(width: 21, height: 21).position(c)
+            }
+        }
+        .frame(width: 28, height: 28)
     }
 }
