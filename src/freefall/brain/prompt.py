@@ -289,7 +289,17 @@ def _default_browser_line(browser: str) -> str:
         f"\n- The user's default web browser is {browser}. For any website (YouTube, Gmail, a search), "
         f'use {browser}: open "{browser}" or open "https://..." (links open in {browser}). '
         f"Never open another browser unless the user names it."
-    ) + _WEB_BY_URL_LINE
+    ) + _WEB_BY_URL_LINE + (_CHROME_SPLIT_LINE if browser == "Google Chrome" else "")
+
+
+# Chrome 145+ has a built-in split view; models otherwise give up on "side by side".
+_CHROME_SPLIT_LINE = (
+    "\n- Two web pages side by side, split view or split screen in Google Chrome: Chrome has a built-in split view. "
+    "Open both pages (two open lines), then right-click the tab of the page that is not showing "
+    'and click "New split view with current tab" in the menu (look at the menu before clicking). '
+    "Or press cmd+option+n to split the active tab, then click the other page's tab in the empty side. "
+    "To put two different apps side by side, open one, press fn+control+left, open the other, press fn+control+right."
+)
 
 
 # Typing into an address bar or search box and pressing Return asks the user
