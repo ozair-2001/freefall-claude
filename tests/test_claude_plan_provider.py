@@ -98,8 +98,10 @@ def test_find_claude_uses_trusted_folders(tmp_path):
     assert claude_plan.find_claude(env={"PATH": ""}, home=home) == str(exe)
 
 
-def test_find_claude_refuses_a_file_others_can_replace(tmp_path):
+def test_find_claude_refuses_a_file_others_can_replace(tmp_path, monkeypatch):
     home = tmp_path / "home"
+    # Only the fake home's folders: a real install in /opt/homebrew/bin must not answer.
+    monkeypatch.setattr(claude_plan, "_candidate_dirs", lambda h: [str(h / ".local/bin")])
     (home / ".local/bin").mkdir(parents=True)
     exe = _exe(home / ".local/bin/claude")
     exe.chmod(exe.stat().st_mode | stat.S_IWOTH)
