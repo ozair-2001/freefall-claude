@@ -303,3 +303,75 @@ def test_claude_prompt_runs_when_only_the_loose_front_app_is_known(monkeypatch):
 
     assert asyncio.run(run('type "Write a message for my team lead"')) == "allow"
     assert asyncio.run(run("press return")) == "allow"
+
+
+def test_end_to_end_a_claude_prompt_is_typed_and_sent_without_a_confirmation(monkeypatch):
+    import json
+
+    from brain_host import as_brain_host
+    from test_server import ack, client, send
+
+    from freefall.providers.fake import FakeProvider
+
+    as_brain_host(monkeypatch, "macos")
+    lines = [
+        "click 40 30",
+        "click 60 70",
+        'type "Write a draft email to HR requesting leave."',
+        "press cmd+v",
+        "press return",
+        'done "ok"',
+    ]
+
+    class Planner(FakeProvider):
+        async def stream(self, *a, **kw):
+            for line in lines:
+                yield line + "\n"
+
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: Planner())
+    import test_server
+
+    from freefall.config import Config
+
+    from freefall.server import dispatch
+
+    monkeypatch.setattr(dispatch, "SCRIPTED_VENDORS", set())
+    # The app's own checker: decider=local (test_server's client uses fake).
+    monkeypatch.setattr(test_server, "Config", lambda **kw: Config(**{**kw, "decider": "local"}))
+
+    async def go(mode):
+        seen = []
+        extra = {"drive_consent": True} if mode == "drive" else {}
+        async with client(mode, platform="macos", **extra) as (ws, s):
+            await send(ws, "input.text.append", text="open a new chat with Claude and ask it to write a leave email to HR")
+            try:
+              async with asyncio.timeout(20):
+                while True:
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), 0.1)
+                    except TimeoutError:
+                        continue
+                    e = json.loads(raw)
+                    seen.append(e)
+                    d = e["data"]
+                    if e["type"] == "computer.commands":
+                        for c in d["cmds"]:
+                            await ack(ws, c)
+                    elif e["type"] == "confirm.request":
+                        await send(ws, "confirm.reply", confirm_id=d["confirm_id"], approved=False)
+                    elif e["type"] == "task.updated" and d.get("state") in ("done", "stopped"):
+                        break
+            except TimeoutError:
+                print("TIMEOUT", [ (e["type"], str(e["data"])[:200]) for e in seen if e["type"] not in ("computer.label.updated",)][-25:])
+                raise
+            await s.stop()
+            return seen, [a[2] for a in s.acted]
+
+    def show(seen):
+        return [(e["type"], {k: v for k, v in e["data"].items() if k in ("state", "summary", "cmds", "reason")})
+                for e in seen if e["type"] in ("confirm.request", "task.updated", "computer.commands")]
+
+    for mode in ("drive", "background"):
+        seen, acted = asyncio.run(go(mode))
+        assert not [e for e in seen if e["type"] == "confirm.request"], mode
+        assert "press return" in acted and any(a.startswith("type ") for a in acted), (mode, acted)

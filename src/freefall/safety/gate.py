@@ -602,7 +602,12 @@ BROWSER_BUNDLES = frozenset({
     "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi",
 })
 AI_CHAT_BUNDLES = frozenset({"com.anthropic.claudefordesktop", "com.openai.chat"})
-_AI_CHAT_ASK = re.compile(r"\b(claude|chat\s*gpt|gpt|gemini|perplexity)\b", re.I)
+# Includes what speech-to-text makes of the names ("Cloud", "chatGBT").
+_AI_CHAT_ASK = re.compile(r"\b(claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)\b", re.I)
+# Apps that message people: a request naming one keeps asking even with an AI chat in it.
+_PEOPLE_APPS = re.compile(
+    r"\b(whatsapp|slack|gmail|outlook|mail|messages|imessage|telegram|signal|teams|discord|messenger|linkedin)\b", re.I
+)
 _SEARCH_ASK = re.compile(r"\b(search(?:es|ing)?|look(?:ing)?\s+up|google|find|play|watch|open|show)\b", re.I)
 # Words that keep the usual confirmation even in a search or AI chat.
 _NEVER_UNASKED = re.compile(
@@ -2057,7 +2062,7 @@ class SafetyGate:
             if _CLOSE_TAB_ASK.search(task):
                 return "the request asks to close a tab"
             return None
-        if cmd.verb == "press" and keys != {"return"}:
+        if cmd.verb == "press" and keys not in ({"return"}, {"cmd", "v"}):
             return None
         if cmd.verb in TEXT_VERBS:
             text = str(cmd.args.get("text", ""))
@@ -2066,10 +2071,17 @@ class SafetyGate:
         elif cmd.verb not in ("press", "click", "double"):
             return None
         ai_app = (app or "").lower() in AI_CHAT_BUNDLES
-        if ai_app or (browser and _AI_CHAT_ASK.search(task)):
+        names_ai = bool(_AI_CHAT_ASK.search(task))
+        # Unknown app (a click may have switched apps, and Electron apps such
+        # as Claude report no focused element): trust a request that names an
+        # AI assistant and no app that messages people.
+        unknown_ai = app is None and names_ai and not _PEOPLE_APPS.search(task)
+        if ai_app or (browser and names_ai) or unknown_ai:
             if _NEVER_UNASKED.search(task):
                 return None
             return "a prompt to an AI assistant the user asked for"
+        if keys == {"cmd", "v"}:
+            return None  # paste: only in an AI chat (above)
         if browser and cmd.verb != "click" and cmd.verb != "double" and _SEARCH_ASK.search(task):
             if _NEVER_UNASKED.search(task) or _SENDS_TO_PEOPLE.search(task):
                 return None
@@ -2077,7 +2089,7 @@ class SafetyGate:
         return None
 
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
-        if v.asked_by_user and v.action == "allow" and not self.mouse_held() and self.keys_down(cmd) <= {"cmd", "w", "return"}:
+        if v.asked_by_user and v.action == "allow" and not self.mouse_held() and self.keys_down(cmd) in (set(), {"return"}, {"cmd", "w"}, {"cmd", "v"}):
             return v
         # Assessments run concurrently; this runs in command order. A line
         # assessed before earlier holds ran is checked again against the keys
