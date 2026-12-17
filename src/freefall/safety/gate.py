@@ -596,6 +596,7 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
+_CLOSE_TAB_ASK = re.compile(r"\bclos(?:e|ing)\b[^.?!]*\btabs?\b|\btabs?\b[^.?!]*\bclos(?:e|ing)\b", re.I)
 
 
 # $'...' as bash reads it (ANSI-C quoting). One linear scan per string, no
@@ -1595,6 +1596,7 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    asked_by_user: bool = False  # the user's own request names this action (close a tab)
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -1963,6 +1965,8 @@ class SafetyGate:
         bundle id of the app the line goes to, when the brain knows it is
         still in front (None: unknown); only an editor app in EDITOR_APPS
         lets Return in a text area run without asking."""
+        if self.user_asked_close_tab(cmd, context, held):
+            return Verdict("allow", "the request asks to close a tab", 0.0, 0.0, "request", asked_by_user=True)
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
@@ -2011,7 +2015,21 @@ class SafetyGate:
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
 
+    def user_asked_close_tab(self, cmd: Command, context: str, held: Iterable[str] = ()) -> bool:
+        """`press cmd+w` (nothing else held) when the user's request, the
+        context's `Task:` line, says to close a tab. A closed tab comes back
+        with cmd+shift+t, and the user already asked, so a countdown pill
+        would only stop the task. Quitting an app still asks."""
+        if cmd.verb != "press" or self.platform != "macos" or self.mouse_held(held):
+            return False
+        if self.keys_down(cmd, held) != {"cmd", "w"}:
+            return False
+        task = next((ln[5:] for ln in context.splitlines() if ln.startswith("Task:")), "")
+        return bool(_CLOSE_TAB_ASK.search(task))
+
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
+        if v.asked_by_user and v.action == "allow" and self.keys_down(cmd) == {"cmd", "w"} and not self.mouse_held():
+            return v
         # Assessments run concurrently; this runs in command order. A line
         # assessed before earlier holds ran is checked again against the keys
         # held now, so `hold cmd` then `press delete` asks like `press

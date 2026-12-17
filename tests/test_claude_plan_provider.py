@@ -244,3 +244,23 @@ def test_opening_an_app_by_name_ignores_send_words_in_the_task():
     # The app's default: the local decider answers first (decider=local).
     assert asyncio.run(run('open "WhatsApp"', LocalDecider())).action == "allow"
     assert asyncio.run(run("click 500 500", LocalDecider())).action != "allow"
+
+
+def test_cmd_w_runs_without_asking_only_when_the_user_asked_to_close_a_tab(monkeypatch):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "macos")
+    from freefall.commands import parse_line
+    from freefall.decide.local import LocalDecider
+    from freefall.safety.gate import SafetyGate
+
+    async def run(line, task):
+        g = SafetyGate(LocalDecider(), live=True, confirm=None, platform="macos")
+        p = parse_line(line, width=1280, height=832)
+        cmd = getattr(p, "command", None) or p
+        return await g.check(cmd, None, f"Task: {task}")
+
+    assert asyncio.run(run("press cmd+w", "Now close this tab and open YouTube.")).action == "allow"
+    assert asyncio.run(run("press cmd+w", "open YouTube.")).action != "allow"
+    assert asyncio.run(run("press cmd+q", "close this tab")).action != "allow"
+    assert asyncio.run(run("press cmd+shift+w", "close this tab")).action != "allow"
