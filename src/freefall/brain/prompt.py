@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
@@ -249,6 +250,48 @@ def _guide_prompt(platform: str, draw: bool = True) -> str:
     return prompt.replace("things on their Mac", f"things on their {PLATFORM_NAMES[platform]} computer")
 
 
+_BROWSER_NAMES = {
+    "com.google.chrome": "Google Chrome",
+    "com.apple.safari": "Safari",
+    "org.mozilla.firefox": "Firefox",
+    "com.microsoft.edgemac": "Microsoft Edge",
+    "com.brave.browser": "Brave Browser",
+    "company.thebrowser.browser": "Arc",
+    "com.operasoftware.opera": "Opera",
+    "com.vivaldi.vivaldi": "Vivaldi",
+}
+
+
+@functools.lru_cache(maxsize=1)
+def mac_default_browser() -> str:
+    """The app name of this Mac's default https browser from LaunchServices, or ""."""
+    import plistlib
+    from pathlib import Path
+
+    path = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+    try:
+        with open(path, "rb") as f:
+            handlers = plistlib.load(f).get("LSHandlers", [])
+    except Exception:
+        return ""
+    for h in handlers:
+        if isinstance(h, dict) and h.get("LSHandlerURLScheme") in ("https", "http"):
+            bundle = str(h.get("LSHandlerRoleAll", "")).lower()
+            if bundle:
+                return _BROWSER_NAMES.get(bundle, "")
+    return ""
+
+
+def _default_browser_line(browser: str) -> str:
+    if not browser:
+        return ""
+    return (
+        f"\n- The user's default web browser is {browser}. For any website (YouTube, Gmail, a search), "
+        f'use {browser}: open "{browser}" or open "https://..." (links open in {browser}). '
+        f"Never open another browser unless the user names it."
+    )
+
+
 def system_prompt(
     space: str = "pixels",
     *,
@@ -282,7 +325,7 @@ def system_prompt(
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
     if app_client and not guide and platform == "macos":
-        prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
+        prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES + _default_browser_line(mac_default_browser())).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
         )
     if not draw:
