@@ -230,8 +230,10 @@ def test_opening_an_app_by_name_ignores_send_words_in_the_task():
     from freefall.commands import parse_line
     from freefall.safety.gate import SafetyGate
 
-    async def run(line):
-        g = SafetyGate(None, live=True, confirm=None)
+    from freefall.decide.local import LocalDecider
+
+    async def run(line, decider=None):
+        g = SafetyGate(decider, live=True, confirm=None)
         p = parse_line(line, width=1280, height=832)
         cmd = getattr(p, "command", None) or p
         return await g.check(cmd, None, "Task: open the PDF Musa sent me on WhatsApp and send it to Bob.")
@@ -239,3 +241,6 @@ def test_opening_an_app_by_name_ignores_send_words_in_the_task():
     assert asyncio.run(run('open "WhatsApp"')).action == "allow"
     assert asyncio.run(run('open "https://example.com/unsubscribe"')).action != "allow"
     assert asyncio.run(run("click 500 500")).action != "allow"
+    # The app's default: the local decider answers first (decider=local).
+    assert asyncio.run(run('open "WhatsApp"', LocalDecider())).action == "allow"
+    assert asyncio.run(run("click 500 500", LocalDecider())).action != "allow"

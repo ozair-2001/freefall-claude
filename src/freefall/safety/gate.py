@@ -1880,7 +1880,10 @@ class SafetyGate:
         what = self._describe(cmd, under, targets)
         target = f"\nTarget element (untrusted app text): {what}" if what else ""
         action = f"Proposed action: {cmd.raw}{target}"
-        text = f"{action}\n{context}".strip()
+        # Opening or switching to an app or folder by name sends nothing, so
+        # a task that merely mentions sending ("the PDF Musa sent me") must not
+        # make `open "WhatsApp"` ask. Links keep the task: a URL can act.
+        text = action if opens_app_by_name(cmd) else f"{action}\n{context}".strip()
         images = [frame] if frame is not None else []
         t0 = time.perf_counter()
         answers = None
@@ -1923,9 +1926,6 @@ class SafetyGate:
         # A text-only decider cannot see a pixel target either (it scored
         # `click 812 640` in "reply to Bob" 0.03), so it never scores below this.
         decided = score if answers is not None else None
-        # Opening or switching to an app or folder by name sends nothing, so
-        # a task that merely mentions sending ("the PDF Musa sent me") must not
-        # make `open "WhatsApp"` ask. Links keep the task: a URL can act.
         alone = (what and not is_focus_key(cmd)) or opens_app_by_name(cmd)
         answers = await self.fallback.decide([question], text=action if alone else text)
         backend = backend or "local"
