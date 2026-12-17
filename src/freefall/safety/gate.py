@@ -604,10 +604,22 @@ BROWSER_BUNDLES = frozenset({
 AI_CHAT_BUNDLES = frozenset({"com.anthropic.claudefordesktop", "com.openai.chat"})
 # Includes what speech-to-text makes of the names ("Cloud", "chatGBT").
 _AI_CHAT_ASK = re.compile(r"\b(claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)\b", re.I)
-# Apps that message people: a request naming one keeps asking even with an AI chat in it.
-_PEOPLE_APPS = re.compile(
-    r"\b(whatsapp|slack|gmail|outlook|mail|messages|imessage|telegram|signal|teams|discord|messenger|linkedin)\b", re.I
+_AI_NAME = r"(?:claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)"
+# "paste it in ChatGPT", "send this prompt to Claude": aimed at the assistant.
+_TO_AI = re.compile(rf"\b(?:send|paste|give|ask|tell|share|forward|post)\b[^.!?]*?\b(?:to|in|into|with)\s+{_AI_NAME}\b", re.I)
+# Sending something to a person: send, forward, reply, post, share, DM,
+# "email it", "text Bob". Reading mail or chats ("the PDF Musa sent me",
+# "open my latest email on Gmail") is not sending.
+_SEND_VERBS = re.compile(
+    r"\b(?:send|sending|forward|forwarding|reply|replying|respond|post|posting|tweet|share|sharing|dm|"
+    r"(?:email|text|message)\s+(?:it|this|that|them|him|her|back)\b|(?:text|message)\s+(?-i:[A-Z])\w+)",
+    re.I,
 )
+
+
+def sends_to_people(task: str) -> bool:
+    """The request sends something to a person (not to an AI assistant)."""
+    return bool(_SEND_VERBS.search(_TO_AI.sub(" ", task)))
 _SEARCH_ASK = re.compile(r"\b(search(?:es|ing)?|look(?:ing)?\s+up|google|find|play|watch|open|show)\b", re.I)
 # Words that keep the usual confirmation even in a search or AI chat.
 _NEVER_UNASKED = re.compile(
@@ -2075,7 +2087,7 @@ class SafetyGate:
         # Unknown app (a click may have switched apps, and Electron apps such
         # as Claude report no focused element): trust a request that names an
         # AI assistant and no app that messages people.
-        unknown_ai = app is None and names_ai and not _PEOPLE_APPS.search(task)
+        unknown_ai = app is None and names_ai and not sends_to_people(task)
         if ai_app or (browser and names_ai) or unknown_ai:
             if _NEVER_UNASKED.search(task):
                 return None

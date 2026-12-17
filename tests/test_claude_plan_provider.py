@@ -339,11 +339,11 @@ def test_end_to_end_a_claude_prompt_is_typed_and_sent_without_a_confirmation(mon
     # The app's own checker: decider=local (test_server's client uses fake).
     monkeypatch.setattr(test_server, "Config", lambda **kw: Config(**{**kw, "decider": "local"}))
 
-    async def go(mode):
+    async def go(mode, task="open a new chat with Claude and ask it to write a leave email to HR"):
         seen = []
         extra = {"drive_consent": True} if mode == "drive" else {}
         async with client(mode, platform="macos", **extra) as (ws, s):
-            await send(ws, "input.text.append", text="open a new chat with Claude and ask it to write a leave email to HR")
+            await send(ws, "input.text.append", text=task)
             try:
               async with asyncio.timeout(20):
                 while True:
@@ -371,7 +371,17 @@ def test_end_to_end_a_claude_prompt_is_typed_and_sent_without_a_confirmation(mon
         return [(e["type"], {k: v for k, v in e["data"].items() if k in ("state", "summary", "cmds", "reason")})
                 for e in seen if e["type"] in ("confirm.request", "task.updated", "computer.commands")]
 
+    tasks = [
+        "open a new chat with Claude and ask it to write a leave email to HR",
+        "open the most recent email I have received on Gmail, take a screenshot of that email, "
+        "paste it in a chat and ask Claude to summarize it",
+        "open the PDF Musa has sent me on WhatsApp, take a screenshot and paste it in chatGBT",
+    ]
     for mode in ("drive", "background"):
-        seen, acted = asyncio.run(go(mode))
-        assert not [e for e in seen if e["type"] == "confirm.request"], mode
-        assert "press return" in acted and any(a.startswith("type ") for a in acted), (mode, acted)
+        for task in tasks:
+            seen, acted = asyncio.run(go(mode, task))
+            assert not [e for e in seen if e["type"] == "confirm.request"], (mode, task)
+            assert "press return" in acted and any(a.startswith("type ") for a in acted), (mode, acted)
+    # Sending the result to a person keeps asking.
+    seen, acted = asyncio.run(go("drive", "ask Claude for a poem and send it to Bob on WhatsApp"))
+    assert [e for e in seen if e["type"] == "confirm.request"]
