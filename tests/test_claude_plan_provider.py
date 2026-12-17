@@ -224,3 +224,18 @@ def test_doctor_line_when_signed_in_and_signed_out():
     assert line == "Claude Code at /x/claude, signed in; selected" and fix is None
     line, fix = claude_plan_check(cfg, find=lambda c: "/x/claude", status=lambda p: accounts.SIGNED_OUT)
     assert "not signed in" in line and "claude auth login" in fix
+
+
+def test_opening_an_app_by_name_ignores_send_words_in_the_task():
+    from freefall.commands import parse_line
+    from freefall.safety.gate import SafetyGate
+
+    async def run(line):
+        g = SafetyGate(None, live=True, confirm=None)
+        p = parse_line(line, width=1280, height=832)
+        cmd = getattr(p, "command", None) or p
+        return await g.check(cmd, None, "Task: open the PDF Musa sent me on WhatsApp and send it to Bob.")
+
+    assert asyncio.run(run('open "WhatsApp"')).action == "allow"
+    assert asyncio.run(run('open "https://example.com/unsubscribe"')).action != "allow"
+    assert asyncio.run(run("click 500 500")).action != "allow"

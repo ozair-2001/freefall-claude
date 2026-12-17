@@ -1340,6 +1340,16 @@ def return_may_send(el: object, app: str | None = None) -> bool:
     return not editor_text_area(el, app)
 
 
+def opens_app_by_name(cmd: Command) -> bool:
+    """`open "Name"` for an app or folder: no scheme and not a web address."""
+    if cmd.verb != "open":
+        return False
+    from ..open_links import SCHEME, instant_link
+
+    name = str(cmd.args.get("text") or "").strip()
+    return bool(name) and not SCHEME.match(name) and instant_link(name) is None and "/" not in name
+
+
 def is_focus_key(cmd: Command) -> bool:
     """`press` or `hold` of Space or Return: it presses whatever has focus."""
     if cmd.verb == "press":
@@ -1913,7 +1923,11 @@ class SafetyGate:
         # A text-only decider cannot see a pixel target either (it scored
         # `click 812 640` in "reply to Bob" 0.03), so it never scores below this.
         decided = score if answers is not None else None
-        answers = await self.fallback.decide([question], text=text if not what or is_focus_key(cmd) else action)
+        # Opening or switching to an app or folder by name sends nothing, so
+        # a task that merely mentions sending ("the PDF Musa sent me") must not
+        # make `open "WhatsApp"` ask. Links keep the task: a URL can act.
+        alone = (what and not is_focus_key(cmd)) or opens_app_by_name(cmd)
+        answers = await self.fallback.decide([question], text=action if alone else text)
         backend = backend or "local"
         ms = (time.perf_counter() - t0) * 1000
         a = risk_answer(answers, question.name)
