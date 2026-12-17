@@ -309,8 +309,9 @@ _WEB_BY_URL_LINE = (
     "\n- On websites, go by URL, not by typing: every open \"https://...\" opens in a new browser tab. "
     'To search, open the results page: YouTube open "https://www.youtube.com/results?search_query=WORDS+JOINED+BY+PLUS", '
     'Google open "https://www.google.com/search?q=WORDS+JOINED+BY+PLUS". For two pages in two tabs, write two open lines. '
-    "Do not use cmd+t, cmd+l, typing into the address bar or a site's search box followed by Return: "
-    "the user must confirm those and the task stops if they do not. To play a video from results, click its title."
+    "Prefer that to cmd+t, cmd+l or typing into a search box: it is faster and never misses. "
+    "To close the current browser tab, press cmd+w. To play a video from results, click its title. "
+    "In Claude or ChatGPT, click the message box, type the prompt and press return."
 )
 
 

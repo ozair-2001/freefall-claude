@@ -596,6 +596,23 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
+BROWSER_BUNDLES = frozenset({
+    "com.google.chrome", "com.google.chrome.beta", "com.google.chrome.dev", "com.google.chrome.canary",
+    "org.chromium.chromium", "com.apple.safari", "org.mozilla.firefox", "com.microsoft.edgemac",
+    "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi",
+})
+AI_CHAT_BUNDLES = frozenset({"com.anthropic.claudefordesktop", "com.openai.chat"})
+_AI_CHAT_ASK = re.compile(r"\b(claude|chat\s*gpt|gpt|gemini|perplexity)\b", re.I)
+_SEARCH_ASK = re.compile(r"\b(search(?:es|ing)?|look(?:ing)?\s+up|google|find|play|watch|open|show)\b", re.I)
+# Words that keep the usual confirmation even in a search or AI chat.
+_NEVER_UNASKED = re.compile(
+    r"\b(passwords?|passcodes?|credentials?|card\s+numbers?|cvv|pay(?:s|ing|ment|ments)?|purchas(?:e|es|ing)|buy(?:s|ing)?|"
+    r"checkout|transfer(?:s|ring)?|delet(?:e|es|ing|ion)|remov(?:e|es|ing)|erase|trash|unsubscrib\w*|"
+    r"sign(?:ing)?[\s-]*in|log(?:ging)?[\s-]*in)\b",
+    re.I,
+)
+# A request that sends to a person keeps Return asking even while searching.
+_SENDS_TO_PEOPLE = re.compile(r"\b(email|e-mail|message|whatsapp|slack|text|dm|reply|tweet|post|send|sent|submit|publish|order|book)\b", re.I)
 _CLOSE_TAB_ASK = re.compile(r"\bclos(?:e|ing)\b[^.?!]*\btabs?\b|\btabs?\b[^.?!]*\bclos(?:e|ing)\b", re.I)
 
 
@@ -1965,11 +1982,11 @@ class SafetyGate:
         bundle id of the app the line goes to, when the brain knows it is
         still in front (None: unknown); only an editor app in EDITOR_APPS
         lets Return in a text area run without asking."""
-        if self.user_asked_close_tab(cmd, context, held):
-            return Verdict("allow", "the request asks to close a tab", 0.0, 0.0, "request", asked_by_user=True)
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        if (why := self.everyday_action(cmd, context, held, app)) is not None:
+            return Verdict("allow", why, 0.0, 0.0, "request", asked_by_user=True)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
             if why is not None:
@@ -2015,20 +2032,51 @@ class SafetyGate:
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
 
-    def user_asked_close_tab(self, cmd: Command, context: str, held: Iterable[str] = ()) -> bool:
-        """`press cmd+w` (nothing else held) when the user's request, the
-        context's `Task:` line, says to close a tab. A closed tab comes back
-        with cmd+shift+t, and the user already asked, so a countdown pill
-        would only stop the task. Quitting an app still asks."""
-        if cmd.verb != "press" or self.platform != "macos" or self.mouse_held(held):
-            return False
-        if self.keys_down(cmd, held) != {"cmd", "w"}:
-            return False
+    def everyday_action(self, cmd: Command, context: str, held: Iterable[str] = (), app: str | None = None) -> str | None:
+        """Why this line may run without asking, for everyday browser and AI
+        chat work the user asked for, else None. Deny rules ran first.
+
+        - press cmd+w: in a browser (a closed tab comes back with cmd+shift+t),
+          or anywhere when the request says to close a tab.
+        - Searching in a browser when the request searches, plays or looks
+          something up: typing one line (a final Return allowed) and Return.
+        - Prompts in Claude or ChatGPT (their apps, or a browser when the
+          request names them): clicks, typing and Return send a prompt to an
+          AI assistant, not a message to a person.
+        Never with a mouse button or extra key held, never typed text that
+        names a password, payment or delete, never on another OS."""
+        if self.platform != "macos" or self.mouse_held(held):
+            return None
+        keys = self.keys_down(cmd, held)
         task = next((ln[5:] for ln in context.splitlines() if ln.startswith("Task:")), "")
-        return bool(_CLOSE_TAB_ASK.search(task))
+        browser = (app or "").lower() in BROWSER_BUNDLES
+        if cmd.verb == "press" and keys == {"cmd", "w"}:
+            if browser:
+                return "closes a browser tab (cmd+shift+t reopens it)"
+            if _CLOSE_TAB_ASK.search(task):
+                return "the request asks to close a tab"
+            return None
+        if cmd.verb == "press" and keys != {"return"}:
+            return None
+        if cmd.verb in TEXT_VERBS:
+            text = str(cmd.args.get("text", ""))
+            if "\t" in text or "\n" in text.rstrip("\n") or _NEVER_UNASKED.search(text):
+                return None
+        elif cmd.verb not in ("press", "click", "double"):
+            return None
+        ai_app = (app or "").lower() in AI_CHAT_BUNDLES
+        if ai_app or (browser and _AI_CHAT_ASK.search(task)):
+            if _NEVER_UNASKED.search(task):
+                return None
+            return "a prompt to an AI assistant the user asked for"
+        if browser and cmd.verb != "click" and cmd.verb != "double" and _SEARCH_ASK.search(task):
+            if _NEVER_UNASKED.search(task) or _SENDS_TO_PEOPLE.search(task):
+                return None
+            return "a web search the user asked for"
+        return None
 
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
-        if v.asked_by_user and v.action == "allow" and self.keys_down(cmd) == {"cmd", "w"} and not self.mouse_held():
+        if v.asked_by_user and v.action == "allow" and not self.mouse_held() and self.keys_down(cmd) <= {"cmd", "w", "return"}:
             return v
         # Assessments run concurrently; this runs in command order. A line
         # assessed before earlier holds ran is checked again against the keys

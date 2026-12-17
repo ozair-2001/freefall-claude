@@ -246,7 +246,7 @@ def test_opening_an_app_by_name_ignores_send_words_in_the_task():
     assert asyncio.run(run("click 500 500", LocalDecider())).action != "allow"
 
 
-def test_cmd_w_runs_without_asking_only_when_the_user_asked_to_close_a_tab(monkeypatch):
+def test_everyday_browser_and_ai_chat_steps_run_without_asking(monkeypatch):
     from brain_host import as_brain_host
 
     as_brain_host(monkeypatch, "macos")
@@ -254,13 +254,32 @@ def test_cmd_w_runs_without_asking_only_when_the_user_asked_to_close_a_tab(monke
     from freefall.decide.local import LocalDecider
     from freefall.safety.gate import SafetyGate
 
-    async def run(line, task):
+    async def run(line, task, app):
         g = SafetyGate(LocalDecider(), live=True, confirm=None, platform="macos")
         p = parse_line(line, width=1280, height=832)
         cmd = getattr(p, "command", None) or p
-        return await g.check(cmd, None, f"Task: {task}")
+        return g.ordered_verdict(cmd, await g.assess(cmd, None, f"Task: {task}", app=app)).action
 
-    assert asyncio.run(run("press cmd+w", "Now close this tab and open YouTube.")).action == "allow"
-    assert asyncio.run(run("press cmd+w", "open YouTube.")).action != "allow"
-    assert asyncio.run(run("press cmd+q", "close this tab")).action != "allow"
-    assert asyncio.run(run("press cmd+shift+w", "close this tab")).action != "allow"
+    chrome, claude, notes = "com.google.Chrome", "com.anthropic.claudefordesktop", "com.apple.Notes"
+    allowed = [
+        ("press cmd+w", "open YouTube", chrome),
+        ("press cmd+w", "close this tab", None),
+        ('type "top songs\\n"', "search YouTube for top songs", chrome),
+        ("press return", "search YouTube for top songs", chrome),
+        ('type "write a poem"', "send Claude a prompt asking for a poem", claude),
+        ("press return", "send Claude a prompt asking for a poem", claude),
+        ("press return", "ask ChatGPT what the weather is", chrome),
+    ]
+    asked = [
+        ("press cmd+w", "open YouTube", notes),
+        ("press cmd+q", "search YouTube", chrome),
+        ("press return", "search for flights and pay for one", chrome),
+        ("press return", "open Gmail and send the email", chrome),
+        ("press return", "search WhatsApp and message Bob", chrome),
+        ("press return", "ask ChatGPT to delete my chats", chrome),
+        ("press return", "search YouTube for top songs", notes),
+    ]
+    for line, task, app in allowed:
+        assert asyncio.run(run(line, task, app)) == "allow", (line, task, app)
+    for line, task, app in asked:
+        assert asyncio.run(run(line, task, app)) != "allow", (line, task, app)
