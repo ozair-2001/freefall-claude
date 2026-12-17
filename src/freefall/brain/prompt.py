@@ -289,7 +289,19 @@ def _default_browser_line(browser: str) -> str:
         f"\n- The user's default web browser is {browser}. For any website (YouTube, Gmail, a search), "
         f'use {browser}: open "{browser}" or open "https://..." (links open in {browser}). '
         f"Never open another browser unless the user names it."
-    )
+    ) + _WEB_BY_URL_LINE
+
+
+# Typing into an address bar or search box and pressing Return asks the user
+# (Return with unknown focus, a line break in typed text); a short countdown
+# then answers no and the task stops. Opening the URL needs no confirmation.
+_WEB_BY_URL_LINE = (
+    "\n- On websites, go by URL, not by typing: every open \"https://...\" opens in a new browser tab. "
+    'To search, open the results page: YouTube open "https://www.youtube.com/results?search_query=WORDS+JOINED+BY+PLUS", '
+    'Google open "https://www.google.com/search?q=WORDS+JOINED+BY+PLUS". For two pages in two tabs, write two open lines. '
+    "Do not use cmd+t, cmd+l, typing into the address bar or a site's search box followed by Return: "
+    "the user must confirm those and the task stops if they do not. To play a video from results, click its title."
+)
 
 
 def system_prompt(
