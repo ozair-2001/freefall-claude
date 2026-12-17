@@ -1967,6 +1967,7 @@ class SafetyGate:
         held: Iterable[str] = (),
         allow_fast: bool = True,
         app: str | None = None,
+        app_hint: str | None = None,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -1985,7 +1986,7 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
-        if (why := self.everyday_action(cmd, context, held, app)) is not None:
+        if (why := self.everyday_action(cmd, context, held, app or app_hint)) is not None:
             return Verdict("allow", why, 0.0, 0.0, "request", asked_by_user=True)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None

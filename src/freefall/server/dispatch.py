@@ -454,6 +454,18 @@ class SessionBrain(Brain):
             return None
         return bundle
 
+    async def front_bundle_loose(self):
+        """`frontmost_bundle` from a client.state that arrived after the last
+        line that moved focus had time to show (FOCUS_REPORT_LAG_S), even
+        with no focused element in it. Only for SafetyGate.everyday_action."""
+        s = self.executor.s
+        bundle = s.state.get("frontmost_bundle")
+        if not isinstance(bundle, str) or not bundle or len(bundle) > 255:
+            return None
+        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+            return None
+        return bundle
+
     def _note_focus_moved(self):
         # Kept on the session, not this brain: each task (and each Insert)
         # gets a new brain, and the client's report may predate any of them.

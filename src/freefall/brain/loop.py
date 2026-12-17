@@ -435,6 +435,9 @@ class Brain:
         # Bundle id of the app in front when the turn began, until a planned
         # line may bring another forward (`_plan`); None = unknown.
         self._plan_app: str | None = None
+        # The reported front app without a fresh focus read (front_bundle_loose):
+        # only for the gate's everyday browser and AI chat allowances.
+        self._plan_app_hint: str | None = None
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
@@ -904,6 +907,7 @@ class Brain:
         v, a = cmd.verb, cmd.args
         held = frozenset(self._planned_held)
         app, focus_before = self._plan_app, self._focus
+        app_hint = self._plan_app_hint
         out: list[dict | None] = []
         focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
         if v in ("click", "double") and "x" in a:
@@ -959,7 +963,11 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        return {"targets": targets, "held": held, "app": app}
+            self._plan_app_hint = None
+        plan = {"targets": targets, "held": held, "app": app}
+        if app_hint and app_hint != app:
+            plan["app_hint"] = app_hint
+        return plan
 
     async def _let_go_before_exit(self, why: str) -> None:
         """A run is ending (done, early done, max turns, timeout, an
@@ -1717,6 +1725,7 @@ class Brain:
         self._client_stale = False
         self._planned_held = set(self.gate.held)
         self._plan_app = await self.front_bundle()
+        self._plan_app_hint = self._plan_app or await self.front_bundle_loose()
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
@@ -2199,6 +2208,12 @@ class Brain:
         CLI's clicks are system-wide and its keys go to the app in front, so a
         click on a covered part of a window brings the other app forward."""
         return False
+
+    async def front_bundle_loose(self) -> str | None:
+        """The app in front from a report newer than the last focus move,
+        even when that report names no focused element (Electron apps such
+        as Claude often do not). Here: same as front_bundle."""
+        return await self.front_bundle()
 
     async def front_bundle(self) -> str | None:
         """Bundle id of the app keyboard lines go to now, for the gate's

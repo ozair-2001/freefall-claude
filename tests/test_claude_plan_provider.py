@@ -283,3 +283,23 @@ def test_everyday_browser_and_ai_chat_steps_run_without_asking(monkeypatch):
         assert asyncio.run(run(line, task, app)) == "allow", (line, task, app)
     for line, task, app in asked:
         assert asyncio.run(run(line, task, app)) != "allow", (line, task, app)
+
+
+def test_claude_prompt_runs_when_only_the_loose_front_app_is_known(monkeypatch):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "macos")
+    from freefall.commands import parse_line
+    from freefall.decide.local import LocalDecider
+    from freefall.safety.gate import SafetyGate
+
+    async def run(line):
+        g = SafetyGate(LocalDecider(), live=True, confirm=None, platform="macos")
+        p = parse_line(line, width=1280, height=832)
+        cmd = getattr(p, "command", None) or p
+        task = "Task: open Cloud, go to a new chat and ask it to write a message for my team lead"
+        v = await g.assess(cmd, None, task, app=None, app_hint="com.anthropic.claudefordesktop")
+        return g.ordered_verdict(cmd, v).action
+
+    assert asyncio.run(run('type "Write a message for my team lead"')) == "allow"
+    assert asyncio.run(run("press return")) == "allow"
