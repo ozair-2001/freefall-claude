@@ -40,6 +40,9 @@ public enum BrainLaunch {
         return requested
     }
 
+    /// The Claude plan, through the user's own signed-in Claude Code (providers/claude_plan.py).
+    public static let claudePlanName = "Claude plan"
+
     public static let providers: [Provider] = [
         Provider(name: "OpenRouter", vendor: "openrouter", keyAccount: "OPENROUTER_API_KEY",
                  defaultModel: "anthropic/claude-haiku-5.5", keyHint: "One key for many models: openrouter.ai/keys"),
@@ -55,6 +58,8 @@ public enum BrainLaunch {
                  defaultModel: "qwen3-vl:4b-instruct", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
                  defaultModel: "default", keyHint: "Uses your own Codex CLI (codex login), no API key"),
+        Provider(name: claudePlanName, vendor: "claude-plan", keyAccount: nil,
+                 defaultModel: "sonnet", keyHint: "Uses your own Claude Code (claude auth login), no API key. Personal use."),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
                  defaultModel: "demo", keyHint: "A scripted model for a first look: no key, no network"),
     ]

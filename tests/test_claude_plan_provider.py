@@ -1,0 +1,224 @@
+"""Claude plan provider (providers/claude_plan.py): runs the user's own Claude
+Code CLI headless. Integration tests start tests/claude_stub.py as the CLI."""
+
+import asyncio
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from freefall.config import Config
+from freefall.providers import claude_plan, get_provider
+from freefall.providers.base import ProviderError
+from freefall.types import Frame, Message
+
+STUB = Path(__file__).with_name("claude_stub.py")
+
+
+@pytest.fixture(autouse=True)
+def _no_spares():
+    yield
+    asyncio.run(claude_plan.close_all())
+
+
+def _exe(path: Path, body: str = "#!/bin/sh\nexit 0\n") -> Path:
+    path.write_text(body)
+    path.chmod(0o755)
+    return path
+
+
+def provider(tmp_path, monkeypatch, mode="text", text=None, **kw):
+    log = tmp_path / "log.jsonl"
+    env = {"PATH": os.environ.get("PATH", ""), "CLAUDE_STUB_MODE": mode, "CLAUDE_STUB_LOG": str(log)}
+    if text is not None:
+        env["CLAUDE_STUB_TEXT"] = text
+    argv = claude_plan.launch_argv("claude", "sonnet", "low")
+    argv = [sys.executable, str(STUB), *argv[1:]]
+    p = claude_plan.ClaudePlanProvider("sonnet", argv=argv, env=env, workdir=str(tmp_path / "wd"), prestart=False, **kw)
+    return p, log
+
+
+async def collect(p, images=()):
+    msgs = [Message("system", "SYSTEM RULES"), Message("user", "open a new tab")]
+    return "".join([d async for d in p.stream(msgs, images=images)])
+
+
+def test_vendor_needs_no_key_and_no_model():
+    cfg = Config()
+    p = get_provider("claude-plan:", cfg)
+    assert p.name == "claude-plan:default"
+    assert get_provider("claude-code:sonnet", cfg).name == "claude-plan:sonnet"
+    from freefall.cli import _key_vendor
+
+    assert _key_vendor("claude-plan:sonnet") is None
+
+
+def test_claude_alias_still_means_the_api_key_provider():
+    assert get_provider("claude:claude-haiku-5-5", Config()).name.startswith("anthropic:")
+
+
+def test_launch_argv_locks_claude_code_down():
+    argv = claude_plan.launch_argv("/x/claude", "haiku", "low")
+    joined = " ".join(argv)
+    assert argv[0] == "/x/claude" and "-p" in argv
+    i = argv.index("--tools")
+    assert argv[i + 1] == ""
+    assert "--strict-mcp-config" in argv and argv[argv.index("--mcp-config") + 1] == '{"mcpServers":{}}'
+    assert argv[argv.index("--setting-sources") + 1] == ""
+    assert "--no-session-persistence" in argv and "--disable-slash-commands" in argv
+    assert "--dangerously-skip-permissions" not in joined and "bypass" not in joined.lower()
+    assert argv[argv.index("--model") + 1] == "haiku"
+    assert "--bare" not in argv  # bare mode ignores the plan sign-in
+
+
+def test_child_env_drops_every_key(tmp_path):
+    env = {
+        "HOME": str(tmp_path),
+        "PATH": "/usr/bin",
+        "ANTHROPIC_API_KEY": "sk-ant-x",
+        "ANTHROPIC_AUTH_TOKEN": "t",
+        "OPENAI_API_KEY": "sk-x",
+        "CLAUDE_CODE_OAUTH_TOKEN": "o",
+        "CLAUDE_CONFIG_DIR": "/c",
+        "LC_ALL": "C",
+    }
+    out = claude_plan.child_env("/usr/bin/true", env, tmp_path)
+    assert "ANTHROPIC_API_KEY" not in out and "ANTHROPIC_AUTH_TOKEN" not in out
+    assert "OPENAI_API_KEY" not in out and "CLAUDE_CODE_OAUTH_TOKEN" not in out
+    assert out["CLAUDE_CONFIG_DIR"] == "/c" and out["LC_ALL"] == "C" and out["DISABLE_AUTOUPDATER"] == "1"
+
+
+def test_find_claude_uses_trusted_folders(tmp_path):
+    home = tmp_path / "home"
+    (home / ".local/bin").mkdir(parents=True)
+    exe = _exe(home / ".local/bin/claude")
+    assert claude_plan.find_claude(env={"PATH": ""}, home=home) == str(exe)
+
+
+def test_find_claude_refuses_a_file_others_can_replace(tmp_path):
+    home = tmp_path / "home"
+    (home / ".local/bin").mkdir(parents=True)
+    exe = _exe(home / ".local/bin/claude")
+    exe.chmod(exe.stat().st_mode | stat.S_IWOTH)
+    assert claude_plan.find_claude(env={"PATH": ""}, home=home) is None
+
+
+def test_find_claude_explicit_path_must_be_absolute(tmp_path):
+    class C:
+        claude_bin = "claude"
+
+    assert claude_plan.find_claude(C(), env={"PATH": ""}, home=tmp_path) is None
+
+
+def test_a_cloned_repo_config_cannot_choose_the_claude_binary():
+    from freefall.config import CWD_CONFIG_UNTRUSTED
+
+    assert "claude_bin" in CWD_CONFIG_UNTRUSTED
+
+
+def test_missing_cli_fails_with_plain_words():
+    p = claude_plan.ClaudePlanProvider("", claude_bin=None)
+    with pytest.raises(ProviderError, match="Claude Code"):
+        asyncio.run(collect(p))
+
+
+def test_streams_command_lines_and_sends_screens_inline(tmp_path, monkeypatch):
+    p, log = provider(tmp_path, monkeypatch)
+    frame = Frame(jpeg=b"\xff\xd8jpeg", width=10, height=10, t=0.0, label="screen 1 of 1")
+    text = asyncio.run(collect(p, images=[frame]))
+    assert text == 'press cmd+t\ndone "opened a new tab"\n'
+    assert p.timing.input_tokens == 1234 and p.timing.output_tokens == 17
+    entry = json.loads(log.read_text().splitlines()[0])
+    content = entry["msg"]["message"]["content"]
+    assert content[0] == {"type": "text", "text": "screen 1 of 1"}
+    assert content[1]["type"] == "image" and content[1]["source"]["media_type"] == "image/jpeg"
+    assert "SYSTEM RULES" in content[-1]["text"] and "open a new tab" in content[-1]["text"]
+    assert (tmp_path / "wd").is_dir()
+
+
+def test_whole_message_used_when_no_partials(tmp_path, monkeypatch):
+    p, _ = provider(tmp_path, monkeypatch, mode="no-partials", text="scroll down\n")
+    assert asyncio.run(collect(p)) == "scroll down\n"
+
+
+def test_a_tool_request_stops_the_step(tmp_path, monkeypatch):
+    p, _ = provider(tmp_path, monkeypatch, mode="tool")
+    with pytest.raises(ProviderError, match="does not allow"):
+        asyncio.run(collect(p))
+
+
+def test_signed_out_says_how_to_sign_in(tmp_path, monkeypatch):
+    p, _ = provider(tmp_path, monkeypatch, mode="signed-out")
+    with pytest.raises(ProviderError, match="claude auth login") as e:
+        asyncio.run(collect(p))
+    assert e.value.status == 401
+
+
+def test_usage_limit_is_a_429(tmp_path, monkeypatch):
+    p, _ = provider(tmp_path, monkeypatch, mode="limit")
+    with pytest.raises(ProviderError) as e:
+        asyncio.run(collect(p))
+    assert e.value.status == 429
+
+
+def test_crash_reports_stderr(tmp_path, monkeypatch):
+    p, _ = provider(tmp_path, monkeypatch, mode="crash")
+    with pytest.raises(ProviderError, match="boom"):
+        asyncio.run(collect(p))
+
+
+def test_hang_times_out_and_kills_the_process(tmp_path, monkeypatch):
+    p, _ = provider(tmp_path, monkeypatch, mode="hang", turn_timeout_s=1.0)
+    with pytest.raises(ProviderError, match="longer than"):
+        asyncio.run(collect(p))
+    assert not claude_plan._LIVE
+
+
+def test_warm_starts_a_spare_the_next_turn_uses(tmp_path, monkeypatch):
+    p, log = provider(tmp_path, monkeypatch)
+
+    async def go():
+        await p.warm()
+        key = p._key()
+        spare = claude_plan._SPARE[key]
+        text = await collect(p)
+        assert key not in claude_plan._SPARE  # taken by the turn
+        return spare, text
+
+    spare, text = asyncio.run(go())
+    assert "press cmd+t" in text and spare.proc not in claude_plan._LIVE
+    assert len(log.read_text().splitlines()) == 1  # one process, one turn
+
+
+def test_lines_run_through_the_parser(tmp_path, monkeypatch):
+    from freefall.commands import LineParser
+
+    p, _ = provider(tmp_path, monkeypatch)
+    text = asyncio.run(collect(p))
+    parser = LineParser()
+    cmds = parser.feed(text) + parser.flush()
+    assert [c.verb for c in cmds][:2] == ["press", "done"]
+
+
+def test_doctor_line_when_claude_code_is_missing():
+    from freefall.cli import claude_plan_check
+
+    cfg = Config()
+    cfg.provider = "claude-plan:sonnet"
+    line, fix = claude_plan_check(cfg, find=lambda c: None)
+    assert "not found" in line and "claude auth login" in fix
+
+
+def test_doctor_line_when_signed_in_and_signed_out():
+    from freefall import accounts
+    from freefall.cli import claude_plan_check
+
+    cfg = Config()
+    cfg.provider = "claude-plan:sonnet"
+    line, fix = claude_plan_check(cfg, find=lambda c: "/x/claude", status=lambda p: accounts.SIGNED_IN)
+    assert line == "Claude Code at /x/claude, signed in; selected" and fix is None
+    line, fix = claude_plan_check(cfg, find=lambda c: "/x/claude", status=lambda p: accounts.SIGNED_OUT)
+    assert "not signed in" in line and "claude auth login" in fix
