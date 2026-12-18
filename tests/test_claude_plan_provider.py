@@ -376,6 +376,7 @@ def test_end_to_end_a_claude_prompt_is_typed_and_sent_without_a_confirmation(mon
         "open the most recent email I have received on Gmail, take a screenshot of that email, "
         "paste it in a chat and ask Claude to summarize it",
         "open the PDF Musa has sent me on WhatsApp, take a screenshot and paste it in chatGBT",
+        "یہ کلوڈ والی اپ کھولو اس میں جو فریفول والی چیٹ ہے اس میں جاؤ اور ڈرافٹ کرو",
     ]
     for mode in ("drive", "background"):
         for task in tasks:
@@ -383,5 +384,6 @@ def test_end_to_end_a_claude_prompt_is_typed_and_sent_without_a_confirmation(mon
             assert not [e for e in seen if e["type"] == "confirm.request"], (mode, task)
             assert "press return" in acted and any(a.startswith("type ") for a in acted), (mode, acted)
     # Sending the result to a person keeps asking.
-    seen, acted = asyncio.run(go("drive", "ask Claude for a poem and send it to Bob on WhatsApp"))
-    assert [e for e in seen if e["type"] == "confirm.request"]
+    for task in ("ask Claude for a poem and send it to Bob on WhatsApp", "کلوڈ سے نظم لکھواؤ اور احمد کو واٹس ایپ پر بھیج دو"):
+        seen, acted = asyncio.run(go("drive", task))
+        assert [e for e in seen if e["type"] == "confirm.request"], task

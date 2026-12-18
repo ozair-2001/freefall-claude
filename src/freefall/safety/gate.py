@@ -603,7 +603,19 @@ BROWSER_BUNDLES = frozenset({
 })
 AI_CHAT_BUNDLES = frozenset({"com.anthropic.claudefordesktop", "com.openai.chat"})
 # Includes what speech-to-text makes of the names ("Cloud", "chatGBT").
-_AI_CHAT_ASK = re.compile(r"\b(claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)\b", re.I)
+_AI_CHAT_ASK = re.compile(
+    r"\b(claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)\b"
+    # Urdu, Hindi and Arabic spellings (requests spoken in those languages).
+    r"|کلوڈ|کلاڈ|کلاؤڈ|کلود|چیٹ\s*جی\s*پی\s*ٹی|جی\s*پی\s*ٹی|جیمنائی"
+    r"|क्लॉड|क्लाउड|चैट\s*जीपीटी|जीपीटी|जेमिनी",
+    re.I,
+)
+# A line this task already ran that opened an AI assistant (from the brain's
+# own "Confirmed commands" record, not from app text).
+_OPENED_AI = re.compile(
+    r'open "(?:claude|chatgpt|https://(?:claude\.ai|chatgpt\.com|chat\.openai\.com|gemini\.google\.com)[^"]*)" \(ok\)',
+    re.I,
+)
 _AI_NAME = r"(?:claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)"
 # "paste it in ChatGPT", "send this prompt to Claude": aimed at the assistant.
 _TO_AI = re.compile(rf"\b(?:send|paste|give|ask|tell|share|forward|post)\b[^.!?]*?\b(?:to|in|into|with)\s+{_AI_NAME}\b", re.I)
@@ -611,6 +623,8 @@ _TO_AI = re.compile(rf"\b(?:send|paste|give|ask|tell|share|forward|post)\b[^.!?]
 # "email it", "text Bob". Reading mail or chats ("the PDF Musa sent me",
 # "open my latest email on Gmail") is not sending.
 _SEND_VERBS = re.compile(
+    # Urdu and Hindi "send" (bhej-) and Arabic "irsal".
+    r"بھیج|ارسال|भेज|"
     r"\b(?:send|sending|forward|forwarding|reply|replying|respond|post|posting|tweet|share|sharing|dm|"
     r"(?:email|text|message)\s+(?:it|this|that|them|him|her|back)\b|(?:text|message)\s+(?-i:[A-Z])\w+)",
     re.I,
@@ -2083,7 +2097,8 @@ class SafetyGate:
         elif cmd.verb not in ("press", "click", "double"):
             return None
         ai_app = (app or "").lower() in AI_CHAT_BUNDLES
-        names_ai = bool(_AI_CHAT_ASK.search(task))
+        confirmed = next((ln for ln in context.splitlines() if ln.startswith("Confirmed commands:")), "")
+        names_ai = bool(_AI_CHAT_ASK.search(task) or _OPENED_AI.search(confirmed))
         # Unknown app (a click may have switched apps, and Electron apps such
         # as Claude report no focused element): trust a request that names an
         # AI assistant and no app that messages people.
