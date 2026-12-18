@@ -616,7 +616,7 @@ AI_CHAT_BUNDLES = frozenset({"com.anthropic.claudefordesktop", "com.openai.chat"
 # Spreadsheet apps, and a request that names a sheet (for Google Sheets in a
 # browser): typed rows, Return, Tab and paste fill cells, they send nothing.
 SHEET_BUNDLES = frozenset({"com.microsoft.excel", "com.apple.iwork.numbers"})
-_SHEET_ASK = re.compile(r"\b(?:google\s+)?(?:sheets?|spread\s*sheets?|excel|csv)\b|شیٹ|ایکسل|शीट", re.I)
+_SHEET_ASK = re.compile(r"\b(?:google\s+)?(?:sheets?|spread\s*sheets?|excel|csv|google\s+docs?)\b|شیٹ|ایکسل|शीट", re.I)
 _SHEET_KEYS = frozenset(
     frozenset(k)
     for k in ({"return"}, {"shift", "return"}, {"tab"}, {"shift", "tab"}, {"cmd", "v"}, {"cmd", "shift", "v"})
@@ -1655,6 +1655,21 @@ def fast_name_ok(text: str) -> bool:
     return not any(SENSITIVE_FIELD.search(r) for r in readings(text))
 
 
+def sheet_target_ok(els: Sequence[dict]) -> bool:
+    """What the keys land on is no password, payment, credential or risk
+    field (a spreadsheet cell named "A1" is fine): every name clears the
+    risk words and the sensitive stems, and no element is a secure field."""
+    for el in els:
+        if not isinstance(el, dict):
+            return False
+        if "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower():
+            return False
+        for n in element_names(el):
+            if risky(n) or any(SENSITIVE_FIELD.search(r) for r in readings(n)):
+                return False
+    return True
+
+
 def plain_line(text: str) -> bool:
     """One line of plain text: no line break, no control character (Tab,
     Escape, backtab ...) and no format character (zero-width, bidi)."""
@@ -2042,7 +2057,7 @@ class SafetyGate:
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
-        if (why := self.everyday_action(cmd, context, held, app or app_hint)) is not None:
+        if (why := self.everyday_action(cmd, context, held, app or app_hint, targets)) is not None:
             return Verdict("allow", why, 0.0, 0.0, "request", asked_by_user=True)
         if v is None and self.needs_risk_check(cmd, held):
             why = self.fast_allow(cmd, held) if allow_fast else None
@@ -2090,7 +2105,12 @@ class SafetyGate:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
 
     def everyday_action(
-        self, cmd: Command, context: str, held: Iterable[str] = (), app: str | None = None
+        self,
+        cmd: Command,
+        context: str,
+        held: Iterable[str] = (),
+        app: str | None = None,
+        targets: Sequence[dict] = (),
     ) -> str | None:
         """Why this line may run without asking, for everyday browser and AI
         chat work the user asked for, else None. Deny rules ran first.
@@ -2115,7 +2135,9 @@ class SafetyGate:
             if _CLOSE_TAB_ASK.search(task):
                 return "the request asks to close a tab"
             return None
-        if (why := self._sheet_entry(cmd, keys, task, app)) is not None:
+        if (why := self._sheet_entry(cmd, keys, task, app)) is not None and sheet_target_ok(
+            self._elements(cmd, targets)
+        ):
             return why
         if cmd.verb == "press" and keys not in ({"return"}, {"cmd", "v"}):
             return None
@@ -2154,7 +2176,10 @@ class SafetyGate:
         password, payment or delete."""
         app = (app or "").lower()
         sheet_app = app in SHEET_BUNDLES
-        if not (sheet_app or (app in BROWSER_BUNDLES and _SHEET_ASK.search(task))):
+        # Unknown app (Chrome often reports no focused element): trust a
+        # request that names a sheet.
+        named = _SHEET_ASK.search(task) and (app in BROWSER_BUNDLES or not app)
+        if not (sheet_app or named):
             return None
         if _NEVER_UNASKED.search(task) or sends_to_people(task):
             return None

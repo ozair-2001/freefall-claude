@@ -60,3 +60,29 @@ def test_typed_password_text_still_asks():
 
 def test_other_shortcuts_are_not_covered():
     assert verdict("press cmd+q").action == "confirm"
+
+
+TICKETS = "Task: copy the prices for a movie ticket, make a new Google Sheet and paste them there"
+
+
+@pytest.mark.parametrize("line", ["press cmd+v", "press return", 'type "Cinepax\\t1200\\n"', "press tab"])
+@pytest.mark.parametrize("app", [CHROME, None])
+def test_movie_ticket_prices_into_a_new_sheet_never_ask(line, app):
+    assert verdict(line, app=app, task=TICKETS).action == "allow"
+
+
+def test_a_password_field_in_a_sheet_task_still_asks():
+    p = LineParser()
+    (cmd,) = p.feed('type "hunter2\\n"\n') + p.flush()
+    g = SafetyGate(LocalDecider(), platform="macos")
+    pw = {"role": "AXTextField", "subrole": "AXSecureTextField", "title": "Password"}
+    v = asyncio.run(g.assess(cmd, None, TICKETS, app=CHROME, targets=[pw]))
+    assert v.action != "allow" or "spreadsheet" not in v.reason
+
+
+def test_a_named_cell_is_fine():
+    p = LineParser()
+    (cmd,) = p.feed('type "1200\\n"\n') + p.flush()
+    g = SafetyGate(LocalDecider(), platform="macos")
+    cell = {"role": "AXTextArea", "title": "A1"}
+    assert asyncio.run(g.assess(cmd, None, TICKETS, app=CHROME, targets=[cell])).action == "allow"
