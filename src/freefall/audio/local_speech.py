@@ -361,9 +361,76 @@ class Model:
             wave = np.interp(at, np.arange(len(wave)), wave).astype(np.float32)
         if len(wave) < RATE // 10:
             return ""
+        if MODELS[self.spec].kind == "whisper":
+            # Whisper keeps its own language detection, as before; only the
+            # task and script for Urdu/Hindi speech are chosen here.
+            whisper = getattr(self.asr, "asr", None)
+            if type(whisper).__module__.startswith("onnx_asr.") and hasattr(whisper, "_decoding"):
+                return whisper_text(whisper, wave)
         # The loaded model is shared. Override its default only for this utterance.
         options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
-        return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
+        return collapse_repeats(str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip())
+
+
+# Urdu and Hindi are one spoken language (Hindustani), and people mix it with
+# English mid-sentence. Whisper's language detection calls that Hindi and
+# writes Devanagari, which on mixed speech often degenerates into one word
+# repeated until the token limit ("आप आप आप ..."), and the planner then has
+# nothing it can act on. So for this speech Whisper writes it twice: in Urdu
+# script (faithful to what was said) and translated to English (what the
+# planner reads best), and both go to the planner.
+HINDUSTANI = ("hi", "ur")
+SCRIPT = os.environ.get("FREEFALL_HINDUSTANI_SCRIPT", "ur")  # "hi" for Devanagari
+
+
+def collapse_repeats(text: str, keep: int = 2) -> str:
+    """Cut a decoding loop: a word or short phrase said over and over in a
+    row is kept at most `keep` times."""
+    words = text.split()
+    out: list[str] = []
+    for w in words:
+        out.append(w)
+        for n in (1, 2, 3):
+            if len(out) >= n * (keep + 1):
+                tail = out[-n:]
+                if all(out[-n * (i + 1) : len(out) - n * i] == tail for i in range(keep + 1)):
+                    del out[-n:]
+                    break
+    return " ".join(out)
+
+
+def _max_tokens(samples: int) -> int:
+    """Room for fast speech (about 8 tokens a second, Urdu script more), not
+    for a loop: a loop stops here instead of at Whisper's 448."""
+    return min(448, 24 + int(samples / RATE * 12))
+
+
+def whisper_text(m, wave, language_hint: str = "") -> str:
+    """Transcribe one utterance with onnx-asr's Whisper (its decoding steps,
+    so the language and task can be chosen per utterance)."""
+    np = __import__("numpy")
+    enc = m._encode(wave[None], np.array([len(wave)], dtype=np.int64))
+    cap = _max_tokens(len(wave))
+    lang = language_hint.split("-")[0].lower() if language_hint else ""
+    if f"<|{lang}|>" not in m._tokens:
+        detected = m._vocab.get(int(m._decoding(enc, m._detect_lang_input, 3)[0, 1]), "")
+        lang = detected.strip("<|>") if detected.startswith("<|") else "en"
+
+    def decode(code: str, task: str) -> str:
+        tokens = m._transcribe_input.copy()
+        tokens[:, 1] = m._tokens[f"<|{code}|>"]
+        tokens[:, 2] = m._tokens[f"<|{task}|>"]
+        return collapse_repeats(m._decode_tokens(m._decoding(enc, tokens, cap)[0]).text.strip())
+
+    if lang not in HINDUSTANI or "<|translate|>" not in m._tokens:
+        return decode(lang, "transcribe")
+    said = decode(SCRIPT if SCRIPT in HINDUSTANI else "ur", "transcribe")
+    english = decode(lang, "translate")
+    if not said:
+        return english
+    if not english:
+        return said
+    return f"{english} (said in Urdu/Hindi: {said})"
 
 
 _model: Model | None = None
