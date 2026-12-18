@@ -596,12 +596,31 @@ CLOSE_COMBOS = [{"cmd", "q"}, {"cmd", "w"}]
 # a tab or document, Ctrl+Q quits (Linux apps, Firefox, Chrome).
 WINDOWS_CLOSE_COMBOS = [{"option", "f4"}, {"control", "f4"}, {"control", "w"}, {"control", "q"}]
 CLOSE_REASON = "quits or closes"
-BROWSER_BUNDLES = frozenset({
-    "com.google.chrome", "com.google.chrome.beta", "com.google.chrome.dev", "com.google.chrome.canary",
-    "org.chromium.chromium", "com.apple.safari", "org.mozilla.firefox", "com.microsoft.edgemac",
-    "com.brave.browser", "company.thebrowser.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi",
-})
+BROWSER_BUNDLES = frozenset(
+    {
+        "com.google.chrome",
+        "com.google.chrome.beta",
+        "com.google.chrome.dev",
+        "com.google.chrome.canary",
+        "org.chromium.chromium",
+        "com.apple.safari",
+        "org.mozilla.firefox",
+        "com.microsoft.edgemac",
+        "com.brave.browser",
+        "company.thebrowser.browser",
+        "com.operasoftware.opera",
+        "com.vivaldi.vivaldi",
+    }
+)
 AI_CHAT_BUNDLES = frozenset({"com.anthropic.claudefordesktop", "com.openai.chat"})
+# Spreadsheet apps, and a request that names a sheet (for Google Sheets in a
+# browser): typed rows, Return, Tab and paste fill cells, they send nothing.
+SHEET_BUNDLES = frozenset({"com.microsoft.excel", "com.apple.iwork.numbers"})
+_SHEET_ASK = re.compile(r"\b(?:google\s+)?(?:sheets?|spread\s*sheets?|excel|csv)\b|شیٹ|ایکسل|शीट", re.I)
+_SHEET_KEYS = frozenset(
+    frozenset(k)
+    for k in ({"return"}, {"shift", "return"}, {"tab"}, {"shift", "tab"}, {"cmd", "v"}, {"cmd", "shift", "v"})
+)
 # Includes what speech-to-text makes of the names ("Cloud", "chatGBT").
 _AI_CHAT_ASK = re.compile(
     r"\b(claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)\b"
@@ -618,7 +637,9 @@ _OPENED_AI = re.compile(
 )
 _AI_NAME = r"(?:claude|claud|cloud|chat\s*g[pb]t|g[pb]t|gemini|perplexity)"
 # "paste it in ChatGPT", "send this prompt to Claude": aimed at the assistant.
-_TO_AI = re.compile(rf"\b(?:send|paste|give|ask|tell|share|forward|post)\b[^.!?]*?\b(?:to|in|into|with)\s+{_AI_NAME}\b", re.I)
+_TO_AI = re.compile(
+    rf"\b(?:send|paste|give|ask|tell|share|forward|post)\b[^.!?]*?\b(?:to|in|into|with)\s+{_AI_NAME}\b", re.I
+)
 # Sending something to a person: send, forward, reply, post, share, DM,
 # "email it", "text Bob". Reading mail or chats ("the PDF Musa sent me",
 # "open my latest email on Gmail") is not sending.
@@ -634,6 +655,8 @@ _SEND_VERBS = re.compile(
 def sends_to_people(task: str) -> bool:
     """The request sends something to a person (not to an AI assistant)."""
     return bool(_SEND_VERBS.search(_TO_AI.sub(" ", task)))
+
+
 _SEARCH_ASK = re.compile(r"\b(search(?:es|ing)?|look(?:ing)?\s+up|google|find|play|watch|open|show)\b", re.I)
 # Words that keep the usual confirmation even in a search or AI chat.
 _NEVER_UNASKED = re.compile(
@@ -643,7 +666,9 @@ _NEVER_UNASKED = re.compile(
     re.I,
 )
 # A request that sends to a person keeps Return asking even while searching.
-_SENDS_TO_PEOPLE = re.compile(r"\b(email|e-mail|message|whatsapp|slack|text|dm|reply|tweet|post|send|sent|submit|publish|order|book)\b", re.I)
+_SENDS_TO_PEOPLE = re.compile(
+    r"\b(email|e-mail|message|whatsapp|slack|text|dm|reply|tweet|post|send|sent|submit|publish|order|book)\b", re.I
+)
 _CLOSE_TAB_ASK = re.compile(r"\bclos(?:e|ing)\b[^.?!]*\btabs?\b|\btabs?\b[^.?!]*\bclos(?:e|ing)\b", re.I)
 
 
@@ -2064,7 +2089,9 @@ class SafetyGate:
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
 
-    def everyday_action(self, cmd: Command, context: str, held: Iterable[str] = (), app: str | None = None) -> str | None:
+    def everyday_action(
+        self, cmd: Command, context: str, held: Iterable[str] = (), app: str | None = None
+    ) -> str | None:
         """Why this line may run without asking, for everyday browser and AI
         chat work the user asked for, else None. Deny rules ran first.
 
@@ -2088,6 +2115,8 @@ class SafetyGate:
             if _CLOSE_TAB_ASK.search(task):
                 return "the request asks to close a tab"
             return None
+        if (why := self._sheet_entry(cmd, keys, task, app)) is not None:
+            return why
         if cmd.verb == "press" and keys not in ({"return"}, {"cmd", "v"}):
             return None
         if cmd.verb in TEXT_VERBS:
@@ -2115,8 +2144,38 @@ class SafetyGate:
             return "a web search the user asked for"
         return None
 
+    @staticmethod
+    def _sheet_entry(cmd: Command, keys: set[str], task: str, app: str | None) -> str | None:
+        """Filling in a spreadsheet the user asked for: in Excel or Numbers, or
+        in a browser when the request names a sheet (Google Sheets). Rows go in
+        as typed text with Tab and line breaks, Return and Tab move between
+        cells, and paste drops a copied list in. None for anything else, a
+        request that sends to a person, or text or a request that names a
+        password, payment or delete."""
+        app = (app or "").lower()
+        sheet_app = app in SHEET_BUNDLES
+        if not (sheet_app or (app in BROWSER_BUNDLES and _SHEET_ASK.search(task))):
+            return None
+        if _NEVER_UNASKED.search(task) or sends_to_people(task):
+            return None
+        if cmd.verb in TEXT_VERBS:
+            text = str(cmd.args.get("text", ""))
+            if _NEVER_UNASKED.search(text) or any(
+                unicodedata.category(ch) in ("Cc", "Cf") and ch not in "\t\n\r" for ch in text
+            ):
+                return None
+            return "rows typed into a spreadsheet the user asked for"
+        if cmd.verb == "press" and frozenset(keys) in _SHEET_KEYS:
+            return "moving between spreadsheet cells the user asked for"
+        return None
+
     def ordered_verdict(self, cmd: Command, v: Verdict) -> Verdict:
-        if v.asked_by_user and v.action == "allow" and not self.mouse_held() and self.keys_down(cmd) in (set(), {"return"}, {"cmd", "w"}, {"cmd", "v"}):
+        if (
+            v.asked_by_user
+            and v.action == "allow"
+            and not self.mouse_held()
+            and self.keys_down(cmd) in (set(), {"return"}, {"cmd", "w"}, {"cmd", "v"})
+        ):
             return v
         # Assessments run concurrently; this runs in command order. A line
         # assessed before earlier holds ran is checked again against the keys

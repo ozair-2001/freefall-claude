@@ -82,6 +82,10 @@ def test_a_refused_shortcut_in_the_last_turn_does_not_block_the_let_go(monkeypat
     # The planner repeats its last reply: every turn after the first is a
     # refused global shortcut, up to max turns.
     turns = ["move 10 72\nhold mouse\nmove 70 74\n", "press cmd+space\n"]
+    # About the last turn, not the limit: keep upstream's short limits so the
+    # replay ends within its timeout.
+    monkeypatch.setattr("freefall.config.DEFAULT_MAX_TURNS", 6)
+    monkeypatch.setattr("freefall.config.DRIVE_MAX_TURNS", 10)
     ran, asked = run(monkeypatch, [REPORT, DELETE], turns, step_done=0.0)
     assert ran[:3] == ["move 10 72", "hold mouse", "move 70 74"]
     assert "press cmd+space" not in ran
