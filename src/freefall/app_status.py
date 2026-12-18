@@ -18,7 +18,12 @@ from datetime import datetime
 from pathlib import Path
 
 STATUS_FILE = Path("Library/Application Support/Freefall/readiness.json")
-APP_PLACES = (Path("/Applications/Freefall.app"), Path("Applications/Freefall.app"))
+APP_PLACES = (
+    Path("/Applications/Jarvis.app"),
+    Path("Applications/Jarvis.app"),
+    Path("/Applications/Freefall.app"),
+    Path("Applications/Freefall.app"),
+)
 SETTINGS = "System Settings > Privacy & Security"
 
 
