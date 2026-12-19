@@ -76,6 +76,7 @@ public struct HeldState: Equatable, Sendable {
 
 public enum EventPlanner {
     public static let scrollPxPerLine = 40
+    public static let cellPause = 40  // ms after a Tab or Return in tabular text: the sheet moves its cell
     public static let typeChunk = 20  // CGEventKeyboardSetUnicodeString takes up to 20 UTF-16 units
 
     public enum PlanError: Error, Equatable { case noMapping }
@@ -127,7 +128,22 @@ public enum EventPlanner {
             var evs: [OSEvent] = []
             var chunk = ""
             var units = 0
+            // Rows for a spreadsheet (text with a Tab in it): each Tab and line
+            // break is a real key press, so the sheet moves to the next cell or
+            // row. As characters, Google Sheets ignores them or keeps them in
+            // one cell. Text without a Tab keeps line breaks as text, so a
+            // multi-line chat prompt is not sent by a Return halfway through.
+            let tabular = text.contains("\t")
             for ch in text {
+                if tabular, let key = ch == "\t" ? "tab" : (ch == "\n" || ch == "\r" || ch == "\r\n") ? "return" : nil {
+                    if !chunk.isEmpty { evs.append(OSEvent(.unicode, flags: f, text: chunk)) }
+                    chunk = ""
+                    units = 0
+                    evs.append(OSEvent(.keyDown, key: key, flags: f))
+                    evs.append(OSEvent(.keyUp, key: key, flags: f))
+                    evs.append(OSEvent(.sleep, ms: cellPause))
+                    continue
+                }
                 let u = ch.utf16.count
                 if units + u > typeChunk {
                     evs.append(OSEvent(.unicode, flags: f, text: chunk))

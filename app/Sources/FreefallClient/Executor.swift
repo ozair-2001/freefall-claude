@@ -435,7 +435,8 @@ public final class Executor {
             if let p = cursor, let hit = app.elementOrDeepest(at: p) {
                 if let out = axClick(hit, planned: planned, cursor: p) { return out }
             }
-        case .type(let text):
+        case .type(let text) where !text.contains("\t"):
+            // Rows for a spreadsheet go as key presses (EventPlanner), never set as one value.
             if let out = axType(text, app: app, planned: planned) { return out }
         case .press(let keys) where Self.isSelectAll(keys, held: planHeld):
             if let node = app.focused, node.pid == pid, node.isText, !node.isSecure {

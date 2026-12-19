@@ -93,6 +93,30 @@ import Testing
         #expect(e.map { $0.text?.utf16.count ?? 0 } == [20, 2])
     }
 
+    @Test func tabularTextPressesTabAndReturnBetweenCells() throws {
+        // Rows for a spreadsheet: a Tab or line break typed as a character
+        // never moves to the next cell in Google Sheets; real keys do.
+        var held = HeldState()
+        let evs = try EventPlanner.plan(.type(text: "Name\tAge\nAli\t30\n"), mapping: nil, held: &held)
+        let shape = evs.compactMap { e -> String? in
+            switch e.kind {
+            case .unicode: return e.text
+            case .keyDown: return "<\(e.key ?? "")>"
+            default: return nil
+            }
+        }
+        #expect(shape == ["Name", "<tab>", "Age", "<return>", "Ali", "<tab>", "30", "<return>"])
+        #expect(evs.filter { $0.kind == .keyUp }.count == 4)
+    }
+
+    @Test func textWithoutTabsKeepsLineBreaksAsText() throws {
+        // A multi-line prompt in a chat must not press Return (that sends).
+        var held = HeldState()
+        let evs = try EventPlanner.plan(.type(text: "Hi\nthere"), mapping: nil, held: &held)
+        #expect(evs.map(\.kind) == [.unicode])
+        #expect(evs[0].text == "Hi\nthere")
+    }
+
     @Test func scrollDirection() throws {
         var held = HeldState()
         let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
